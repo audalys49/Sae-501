@@ -20,18 +20,6 @@ if [[ $EUID -ne 0 ]]; then
 fi
 echo "[*] Interface : $IFACE"
 
-# ----------------------------------------------------------------------------
-# 1. Installation de Kea
-# ----------------------------------------------------------------------------
-echo "[*] Installation de Kea (serveurs DHCPv4 et DHCPv6)..."
-export DEBIAN_FRONTEND=noninteractive
-if apt-get update -y >/dev/null 2>&1 && \
-   apt-get install -y kea-dhcp4-server kea-dhcp6-server >/dev/null 2>&1; then
-  echo "[+] Kea installe."
-else
-  echo "[!] Echec apt (pas d'Internet ?). Installe Kea quand la VM a le net, puis relance."
-  exit 1
-fi
 
 # ----------------------------------------------------------------------------
 # 2. Adresses de service (fixes) sur l'interface
