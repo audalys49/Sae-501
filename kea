@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# =============================================================================
+# SAE 501 - Serveur DHCP LEGITIME v4 + v6 sous Kea (ISC)
+# A lancer sur le nouveau noeud Debian/Ubuntu, relie a SW1.
+# Le routeur Cisco reste la passerelle (192.168.0.1) et envoie les RA IPv6.
+# Kea ne fait QUE distribuer les adresses.
+#
+# Usage :  sudo ./setup_kea_server.sh [interface]   (defaut : eth0)
+# =============================================================================
+set -uo pipefail
+
+IFACE="${1:-eth0}"
+V4_ADDR="192.168.0.2/24"            # adresse de service du serveur Kea
+V6_ADDR="2001:db8:acad:10::2/64"
+GW4="192.168.0.1"                   # passerelle = routeur Cisco
+
+if [[ $EUID -ne 0 ]]; then
+  echo "[!] A lancer en root :  sudo $0 $IFACE"
+  exit 1
+fi
+echo "[*] Interface : $IFACE"
+
+# ----------------------------------------------------------------------------
+# 1. Installation de Kea
+# ----------------------------------------------------------------------------
+echo "[*] Installation de Kea (serveurs DHCPv4 et DHCPv6)..."
+export DEBIAN_FRONTEND=noninteractive
+if apt-get update -y >/dev/null 2>&1 && \
+   apt-get install -y kea-dhcp4-server kea-dhcp6-server >/dev/null 2>&1; then
+  echo "[+] Kea installe."
+else
+  echo "[!] Echec apt (pas d'Internet ?). Installe Kea quand la VM a le net, puis relance."
+  exit 1
+fi
+
+# ----------------------------------------------------------------------------
+# 2. Adresses de service (fixes) sur l'interface
+# ----------------------------------------------------------------------------
+echo "[*] Adresses de service sur $IFACE..."
+ip addr add    "$V4_ADDR" dev "$IFACE" 2>/dev/null && echo "    [+] $V4_ADDR" || echo "    [=] $V4_ADDR deja la"
+ip -6 addr add "$V6_ADDR" dev "$IFACE" 2>/dev/null && echo "    [+] $V6_ADDR" || echo "    [=] $V6_ADDR deja la"
+ip link set "$IFACE" up
+# route par defaut via le routeur Cisco (si pas deja presente)
+ip route replace default via "$GW4" dev "$IFACE" 2>/dev/null || true
+
+# ----------------------------------------------------------------------------
+# 3. Config Kea DHCPv4
+# ----------------------------------------------------------------------------
+echo "[*] Ecriture de /etc/kea/kea-dhcp4.conf"
+cat > /etc/kea/kea-dhcp4.conf <<EOF
+{
+  "Dhcp4": {
+    "interfaces-config": { "interfaces": [ "$IFACE" ] },
+    "control-socket": { "socket-type": "unix", "socket-name": "/run/kea/kea4-ctrl-socket" },
+    "lease-database": { "type": "memfile", "lfc-interval": 3600 },
+    "valid-lifetime": 7200,
+    "renew-timer": 1800,
+    "rebind-timer": 3150,
+    "subnet4": [
+      {
+        "id": 1,
+        "subnet": "192.168.0.0/24",
+        "pools": [ { "pool": "192.168.0.150 - 192.168.0.155" } ],
+        "option-data": [
+          { "name": "routers", "data": "192.168.0.1" },
+          { "name": "domain-name-servers", "data": "8.8.8.8" },
+          { "name": "domain-name", "data": "sae501.lan" }
+        ]
+      }
+    ],
+    "loggers": [
+      { "name": "kea-dhcp4", "severity": "INFO",
+        "output_options": [ { "output": "/var/log/kea/kea-dhcp4.log" } ] }
+    ]
+  }
+}
+EOF
+
+# ----------------------------------------------------------------------------
+# 4. Config Kea DHCPv6 (stateful ; les RA viennent du routeur Cisco)
+# ----------------------------------------------------------------------------
+echo "[*] Ecriture de /etc/kea/kea-dhcp6.conf"
+cat > /etc/kea/kea-dhcp6.conf <<EOF
+{
+  "Dhcp6": {
+    "interfaces-config": { "interfaces": [ "$IFACE" ] },
+    "control-socket": { "socket-type": "unix", "socket-name": "/run/kea/kea6-ctrl-socket" },
+    "lease-database": { "type": "memfile", "lfc-interval": 3600 },
+    "valid-lifetime": 7200,
+    "renew-timer": 1800,
+    "rebind-timer": 3150,
+    "subnet6": [
+      {
+        "id": 1,
+        "subnet": "2001:db8:acad:10::/64",
+        "pools": [ { "pool": "2001:db8:acad:10::100 - 2001:db8:acad:10::1ff" } ],
+        "option-data": [
+          { "name": "dns-servers", "data": "2001:4860:4860::8888" },
+          { "name": "domain-search", "data": "sae501.lan" }
+        ]
+      }
+    ],
+    "loggers": [
+      { "name": "kea-dhcp6", "severity": "INFO",
+        "output_options": [ { "output": "/var/log/kea/kea-dhcp6.log" } ] }
+    ]
+  }
+}
+EOF
+
+mkdir -p /var/log/kea /run/kea
+
+# ----------------------------------------------------------------------------
+# 5. Test de syntaxe puis demarrage
+# ----------------------------------------------------------------------------
+echo "[*] Test de la configuration..."
+kea-dhcp4 -t /etc/kea/kea-dhcp4.conf && echo "    [+] kea-dhcp4.conf OK"
+kea-dhcp6 -t /etc/kea/kea-dhcp6.conf && echo "    [+] kea-dhcp6.conf OK"
+
+echo "[*] Demarrage des services..."
+systemctl enable --now kea-dhcp4-server kea-dhcp6-server >/dev/null 2>&1
+systemctl restart kea-dhcp4-server kea-dhcp6-server
+
+echo
+echo "=========================== SERVEUR KEA PRET ==========================="
+echo " Etat des services :"
+echo "    systemctl status kea-dhcp4-server kea-dhcp6-server"
+echo " Voir les baux attribues en direct :"
+echo "    journalctl -u kea-dhcp4-server -f"
+echo "    tail -f /var/lib/kea/kea-leases4.csv   (et kea-leases6.csv)"
+echo
+echo " Cote CLIENT, pour tester :"
+echo "    sudo dhclient -r eth0 ; sudo dhclient -v eth0"
+echo "    sudo dhclient -6 -r eth0 ; sudo dhclient -6 -v eth0"
+echo "========================================================================"
