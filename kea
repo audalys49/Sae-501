@@ -20,6 +20,10 @@ if [[ $EUID -ne 0 ]]; then
 fi
 echo "[*] Interface : $IFACE"
 
+# ----------------------------------------------------------------------------
+# 1. Installation de Kea
+# ----------------------------------------------------------------------------
+
 
 # ----------------------------------------------------------------------------
 # 2. Adresses de service (fixes) sur l'interface
@@ -39,7 +43,6 @@ cat > /etc/kea/kea-dhcp4.conf <<EOF
 {
   "Dhcp4": {
     "interfaces-config": { "interfaces": [ "$IFACE" ] },
-    "control-socket": { "socket-type": "unix", "socket-name": "/run/kea/kea4-ctrl-socket" },
     "lease-database": { "type": "memfile", "lfc-interval": 3600 },
     "valid-lifetime": 7200,
     "renew-timer": 1800,
@@ -72,7 +75,6 @@ cat > /etc/kea/kea-dhcp6.conf <<EOF
 {
   "Dhcp6": {
     "interfaces-config": { "interfaces": [ "$IFACE" ] },
-    "control-socket": { "socket-type": "unix", "socket-name": "/run/kea/kea6-ctrl-socket" },
     "lease-database": { "type": "memfile", "lfc-interval": 3600 },
     "valid-lifetime": 7200,
     "renew-timer": 1800,
@@ -96,7 +98,7 @@ cat > /etc/kea/kea-dhcp6.conf <<EOF
 }
 EOF
 
-mkdir -p /var/log/kea /run/kea
+mkdir -p /var/log/kea
 
 # ----------------------------------------------------------------------------
 # 5. Test de syntaxe puis demarrage
